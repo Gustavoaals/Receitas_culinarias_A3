@@ -1,9 +1,11 @@
+// API REST de gerenciamento de receitas culinárias.
 package main
 
 import (
 	"context"
 	"errors"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -11,45 +13,71 @@ import (
 	"time"
 
 	"api-receitas/config"
+	"api-receitas/dao"
+	"api-receitas/handlers"
 	"api-receitas/routes"
+	"api-receitas/services"
 )
 
 func main() {
-	cfg, err := config.Load()
-	if err != nil {
+	if err := executar(); err != nil {
 		log.Fatal(err)
 	}
+}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	db, err := config.ConnectPostgres(ctx, cfg)
-	cancel()
+func executar() error {
+	cfg, err := config.Carregar()
 	if err != nil {
-		log.Fatalf("não foi possível conectar ao PostgreSQL: %v", err)
+		return err
+	}
+
+	ctx, parar := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer parar()
+
+	db, err := config.ConectarBanco(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return err
 	}
 	defer db.Close()
 
-	server := &http.Server{
-		Addr:         cfg.HTTPAddr,
-		Handler:      routes.New(db),
-		ReadTimeout:  10 * time.Second,
-		WriteTimeout: 10 * time.Second,
+	// Montagem das camadas: DAO -> Service -> Handler -> Rotas.
+	receitaDAO := dao.NovoPostgresReceitaDAO(db)
+	ingredienteDAO := dao.NovoPostgresIngredienteDAO(db)
+	apiKeyDAO := dao.NovoPostgresAPIKeyDAO(db)
+
+	roteador := routes.Novo(routes.Dependencias{
+		Receitas:     handlers.NovoReceitaHandler(services.NovoReceitaService(receitaDAO)),
+		Ingredientes: handlers.NovoIngredienteHandler(services.NovoIngredienteService(ingredienteDAO, receitaDAO)),
+		Banco:        db,
+		APIKeys:      apiKeyDAO,
+	})
+
+	servidor := &http.Server{
+		Addr:              net.JoinHostPort(cfg.Host, cfg.Porta),
+		Handler:           roteador,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    1 << 16,
 	}
 
-	shutdownCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
+	falha := make(chan error, 1)
 	go func() {
-		log.Printf("Servidor iniciado em http://localhost%s", cfg.HTTPAddr)
-		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Fatalf("erro ao iniciar servidor: %v", err)
-		}
+		log.Printf("API disponível em http://%s", servidor.Addr)
+		falha <- servidor.ListenAndServe()
 	}()
 
-	<-shutdownCtx.Done()
-
-	ctx, cancel = context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := server.Shutdown(ctx); err != nil {
-		log.Printf("erro ao encerrar servidor: %v", err)
+	select {
+	case err := <-falha:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	case <-ctx.Done():
+		log.Print("encerrando o servidor...")
+		ctxEncerramento, cancelar := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancelar()
+		return servidor.Shutdown(ctxEncerramento)
 	}
 }

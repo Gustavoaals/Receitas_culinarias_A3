@@ -1,135 +1,99 @@
 package handlers
 
 import (
-	"encoding/json"
-	"errors"
-	"io"
+	"fmt"
 	"net/http"
-	"strconv"
-	"strings"
 
-	"api-receitas/dao"
 	"api-receitas/models"
+	"api-receitas/services"
 )
 
+const ingredienteNaoEncontrado = "ingrediente não encontrado"
+
+// IngredienteHandler atende as rotas de ingredientes.
 type IngredienteHandler struct {
-	dao dao.IngredienteDAO
+	service *services.IngredienteService
 }
 
-func NewIngredienteHandler(ingredienteDAO dao.IngredienteDAO) *IngredienteHandler {
-	return &IngredienteHandler{dao: ingredienteDAO}
+// NovoIngredienteHandler cria o handler de ingredientes.
+func NovoIngredienteHandler(service *services.IngredienteService) *IngredienteHandler {
+	return &IngredienteHandler{service: service}
 }
 
-func pathID(r *http.Request, key string) (int64, error) {
-	id, err := strconv.ParseInt(r.PathValue(key), 10, 64)
-	if err != nil || id <= 0 {
-		return 0, errors.New("identificador inválido")
-	}
-	return id, nil
-}
-
-func decodeIngrediente(r *http.Request) (models.IngredienteInput, error) {
-	var input models.IngredienteInput
-	decoder := json.NewDecoder(r.Body)
-	decoder.DisallowUnknownFields()
-
-	if err := decoder.Decode(&input); err != nil {
-		return input, errors.New("corpo JSON inválido")
-	}
-	var extra any
-	if err := decoder.Decode(&extra); err != io.EOF {
-		return input, errors.New("envie apenas um objeto JSON")
-	}
-
-	input.Nome = strings.TrimSpace(input.Nome)
-	input.UnidadeMedida = strings.TrimSpace(input.UnidadeMedida)
-
-	if input.Nome == "" {
-		return input, errors.New("o nome é obrigatório")
-	}
-	if input.Quantidade <= 0 {
-		return input, errors.New("a quantidade deve ser maior que zero")
-	}
-	if input.UnidadeMedida == "" {
-		return input, errors.New("a unidade de medida é obrigatória")
-	}
-	return input, nil
-}
-
-func writeJSON(w http.ResponseWriter, status int, value any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(value)
-}
-
-func writeDAOError(w http.ResponseWriter, err error) {
-	if errors.Is(err, dao.ErrNotFound) {
-		http.Error(w, "Receita ou ingrediente não encontrado", http.StatusNotFound)
-		return
-	}
-	http.Error(w, "Erro interno do servidor", http.StatusInternalServerError)
-}
-
-func (h *IngredienteHandler) Listar(w http.ResponseWriter, r *http.Request) {
-	receitaID, err := pathID(r, "id")
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	itens, err := h.dao.ListarPorReceita(r.Context(), receitaID)
-	if err != nil {
-		writeDAOError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, itens)
-}
-
+// Criar atende POST /receitas/{id}/ingredientes.
 func (h *IngredienteHandler) Criar(w http.ResponseWriter, r *http.Request) {
-	receitaID, err := pathID(r, "id")
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	receitaID, ok := lerID(w, r)
+	if !ok {
 		return
 	}
-	input, err := decodeIngrediente(r)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	var entrada models.IngredienteInput
+	if !lerJSON(w, r, &entrada) {
 		return
 	}
-	item, err := h.dao.Criar(r.Context(), receitaID, input)
+	ingrediente, err := h.service.Criar(r.Context(), receitaID, entrada)
 	if err != nil {
-		writeDAOError(w, err)
+		// Na criação, "não encontrado" se refere à receita da URL.
+		tratarErro(w, err, receitaNaoEncontrada)
 		return
 	}
-	writeJSON(w, http.StatusCreated, item)
+	w.Header().Set("Location", fmt.Sprintf("/ingredientes/%d", ingrediente.ID))
+	responderJSON(w, http.StatusCreated, ingrediente)
 }
 
+// ListarPorReceita atende GET /receitas/{id}/ingredientes.
+func (h *IngredienteHandler) ListarPorReceita(w http.ResponseWriter, r *http.Request) {
+	receitaID, ok := lerID(w, r)
+	if !ok {
+		return
+	}
+	ingredientes, err := h.service.ListarPorReceita(r.Context(), receitaID)
+	if err != nil {
+		tratarErro(w, err, receitaNaoEncontrada)
+		return
+	}
+	responderJSON(w, http.StatusOK, ingredientes)
+}
+
+// BuscarPorID atende GET /ingredientes/{id}.
+func (h *IngredienteHandler) BuscarPorID(w http.ResponseWriter, r *http.Request) {
+	id, ok := lerID(w, r)
+	if !ok {
+		return
+	}
+	ingrediente, err := h.service.BuscarPorID(r.Context(), id)
+	if err != nil {
+		tratarErro(w, err, ingredienteNaoEncontrado)
+		return
+	}
+	responderJSON(w, http.StatusOK, ingrediente)
+}
+
+// Atualizar atende PUT /ingredientes/{id}.
 func (h *IngredienteHandler) Atualizar(w http.ResponseWriter, r *http.Request) {
-	id, err := pathID(r, "id")
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	id, ok := lerID(w, r)
+	if !ok {
 		return
 	}
-	input, err := decodeIngrediente(r)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	var entrada models.IngredienteInput
+	if !lerJSON(w, r, &entrada) {
 		return
 	}
-	item, err := h.dao.Atualizar(r.Context(), id, input)
+	ingrediente, err := h.service.Atualizar(r.Context(), id, entrada)
 	if err != nil {
-		writeDAOError(w, err)
+		tratarErro(w, err, ingredienteNaoEncontrado)
 		return
 	}
-	writeJSON(w, http.StatusOK, item)
+	responderJSON(w, http.StatusOK, ingrediente)
 }
 
+// Excluir atende DELETE /ingredientes/{id}.
 func (h *IngredienteHandler) Excluir(w http.ResponseWriter, r *http.Request) {
-	id, err := pathID(r, "id")
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	id, ok := lerID(w, r)
+	if !ok {
 		return
 	}
-	if err := h.dao.Excluir(r.Context(), id); err != nil {
-		writeDAOError(w, err)
+	if err := h.service.Excluir(r.Context(), id); err != nil {
+		tratarErro(w, err, ingredienteNaoEncontrado)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

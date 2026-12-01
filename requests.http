@@ -1,0 +1,390 @@
+# Testes da API de Receitas (extensão "REST Client" do VS Code).
+#
+# Antes de executar:
+#   1. Inicie a API (veja o README).
+#   2. Gere uma chave e coloque-a em API_KEY no arquivo .env.
+#   3. Execute as requisições DE CIMA PARA BAIXO: os IDs criados são
+#      reutilizados pelas requisições seguintes.
+#
+# O número entre colchetes é o status HTTP esperado.
+# Os cenários 413, 500 e 503 são cobertos por "go test ./...".
+
+@baseUrl = http://localhost:8080
+@apiKey = {{$dotenv API_KEY}}
+
+###############################################################
+# Health check (rota pública)
+###############################################################
+
+### 01. [200] API e banco disponíveis
+GET {{baseUrl}}/health
+
+### 02. [405] Método não permitido no health
+POST {{baseUrl}}/health
+
+###############################################################
+# Autenticação: cada rota protegida recusa requisições sem chave válida
+###############################################################
+
+### 03. [401] Listar receitas sem chave
+GET {{baseUrl}}/receitas
+
+### 04. [401] Listar receitas com chave errada
+GET {{baseUrl}}/receitas
+X-API-Key: rc_chave_invalida
+
+### 05. [401] Criar receita sem chave
+POST {{baseUrl}}/receitas
+Content-Type: application/json
+
+{
+  "nome": "Bolo de cenoura",
+  "descricao": "Com cobertura de chocolate",
+  "tempo_preparo": 60,
+  "rendimento": 12
+}
+
+### 06. [401] Buscar receita sem chave
+GET {{baseUrl}}/receitas/1
+
+### 07. [401] Atualizar receita sem chave
+PUT {{baseUrl}}/receitas/1
+Content-Type: application/json
+
+{
+  "nome": "Bolo de cenoura especial",
+  "descricao": "Receita atualizada",
+  "tempo_preparo": 75,
+  "rendimento": 16
+}
+
+### 08. [401] Excluir receita sem chave
+DELETE {{baseUrl}}/receitas/1
+
+### 09. [401] Listar ingredientes sem chave
+GET {{baseUrl}}/receitas/1/ingredientes
+
+### 10. [401] Criar ingrediente sem chave
+POST {{baseUrl}}/receitas/1/ingredientes
+Content-Type: application/json
+
+{
+  "nome": "Farinha de trigo",
+  "quantidade": 2.5,
+  "unidade_medida": "xícaras"
+}
+
+### 11. [401] Buscar ingrediente sem chave
+GET {{baseUrl}}/ingredientes/1
+
+### 12. [401] Atualizar ingrediente sem chave
+PUT {{baseUrl}}/ingredientes/1
+Content-Type: application/json
+
+{
+  "nome": "Farinha de trigo integral",
+  "quantidade": 3,
+  "unidade_medida": "xícaras"
+}
+
+### 13. [401] Excluir ingrediente sem chave
+DELETE {{baseUrl}}/ingredientes/1
+
+###############################################################
+# POST /receitas
+###############################################################
+
+### 14. [201] Criar receita
+# @name criarReceita
+POST {{baseUrl}}/receitas
+X-API-Key: {{apiKey}}
+Content-Type: application/json
+
+{
+  "nome": "Bolo de cenoura",
+  "descricao": "Com cobertura de chocolate",
+  "tempo_preparo": 60,
+  "rendimento": 12
+}
+
+@receitaId = {{criarReceita.response.body.$.id}}
+
+### 15. [400] Dados inválidos
+POST {{baseUrl}}/receitas
+X-API-Key: {{apiKey}}
+Content-Type: application/json
+
+{
+  "nome": "",
+  "tempo_preparo": -5,
+  "rendimento": 0
+}
+
+### 16. [400] JSON malformado
+POST {{baseUrl}}/receitas
+X-API-Key: {{apiKey}}
+Content-Type: application/json
+
+{ "nome": "Torta", 
+
+### 17. [400] Campo desconhecido (o cliente não define o id)
+POST {{baseUrl}}/receitas
+X-API-Key: {{apiKey}}
+Content-Type: application/json
+
+{ "id": 500, "nome": "Torta", "tempo_preparo": 10, "rendimento": 2 }
+
+### 18. [400] Tipo inválido
+POST {{baseUrl}}/receitas
+X-API-Key: {{apiKey}}
+Content-Type: application/json
+
+{ "nome": "Torta", "tempo_preparo": "dez", "rendimento": 2 }
+
+### 19. [415] Content-Type incorreto
+POST {{baseUrl}}/receitas
+X-API-Key: {{apiKey}}
+Content-Type: text/plain
+
+texto
+
+###############################################################
+# GET /receitas
+###############################################################
+
+### 20. [200] Listar receitas
+GET {{baseUrl}}/receitas
+X-API-Key: {{apiKey}}
+
+### 21. [405] Método não permitido
+PATCH {{baseUrl}}/receitas
+X-API-Key: {{apiKey}}
+
+###############################################################
+# GET /receitas/{id}
+###############################################################
+
+### 22. [200] Buscar a receita criada
+GET {{baseUrl}}/receitas/{{receitaId}}
+X-API-Key: {{apiKey}}
+
+### 23. [404] Receita inexistente
+GET {{baseUrl}}/receitas/2147483647
+X-API-Key: {{apiKey}}
+
+### 24. [400] ID não numérico
+GET {{baseUrl}}/receitas/abc
+X-API-Key: {{apiKey}}
+
+###############################################################
+# PUT /receitas/{id}
+###############################################################
+
+### 25. [200] Atualizar receita
+PUT {{baseUrl}}/receitas/{{receitaId}}
+X-API-Key: {{apiKey}}
+Content-Type: application/json
+
+{
+  "nome": "Bolo de cenoura especial",
+  "descricao": "Receita atualizada",
+  "tempo_preparo": 75,
+  "rendimento": 16
+}
+
+### 26. [400] Atualizar com dados inválidos
+PUT {{baseUrl}}/receitas/{{receitaId}}
+X-API-Key: {{apiKey}}
+Content-Type: application/json
+
+{
+  "nome": "",
+  "tempo_preparo": -5,
+  "rendimento": 0
+}
+
+### 27. [404] Atualizar receita inexistente
+PUT {{baseUrl}}/receitas/2147483647
+X-API-Key: {{apiKey}}
+Content-Type: application/json
+
+{
+  "nome": "Bolo de cenoura especial",
+  "descricao": "Receita atualizada",
+  "tempo_preparo": 75,
+  "rendimento": 16
+}
+
+###############################################################
+# POST /receitas/{id}/ingredientes
+###############################################################
+
+### 28. [201] Criar ingrediente
+# @name criarIngrediente
+POST {{baseUrl}}/receitas/{{receitaId}}/ingredientes
+X-API-Key: {{apiKey}}
+Content-Type: application/json
+
+{
+  "nome": "Farinha de trigo",
+  "quantidade": 2.5,
+  "unidade_medida": "xícaras"
+}
+
+@ingredienteId = {{criarIngrediente.response.body.$.id}}
+
+### 29. [400] Ingrediente inválido
+POST {{baseUrl}}/receitas/{{receitaId}}/ingredientes
+X-API-Key: {{apiKey}}
+Content-Type: application/json
+
+{
+  "nome": "Sal",
+  "quantidade": 0,
+  "unidade_medida": ""
+}
+
+### 30. [400] Quantidade com 3 casas decimais
+POST {{baseUrl}}/receitas/{{receitaId}}/ingredientes
+X-API-Key: {{apiKey}}
+Content-Type: application/json
+
+{ "nome": "Sal", "quantidade": 1.234, "unidade_medida": "g" }
+
+### 31. [404] Receita inexistente
+POST {{baseUrl}}/receitas/2147483647/ingredientes
+X-API-Key: {{apiKey}}
+Content-Type: application/json
+
+{
+  "nome": "Farinha de trigo",
+  "quantidade": 2.5,
+  "unidade_medida": "xícaras"
+}
+
+###############################################################
+# GET /receitas/{id}/ingredientes
+###############################################################
+
+### 32. [200] Listar ingredientes da receita
+GET {{baseUrl}}/receitas/{{receitaId}}/ingredientes
+X-API-Key: {{apiKey}}
+
+### 33. [404] Listar ingredientes de receita inexistente
+GET {{baseUrl}}/receitas/2147483647/ingredientes
+X-API-Key: {{apiKey}}
+
+###############################################################
+# GET /ingredientes/{id}
+###############################################################
+
+### 34. [200] Buscar ingrediente
+GET {{baseUrl}}/ingredientes/{{ingredienteId}}
+X-API-Key: {{apiKey}}
+
+### 35. [404] Ingrediente inexistente
+GET {{baseUrl}}/ingredientes/2147483647
+X-API-Key: {{apiKey}}
+
+### 36. [400] ID inválido
+GET {{baseUrl}}/ingredientes/0
+X-API-Key: {{apiKey}}
+
+###############################################################
+# PUT /ingredientes/{id}
+###############################################################
+
+### 37. [200] Atualizar ingrediente
+PUT {{baseUrl}}/ingredientes/{{ingredienteId}}
+X-API-Key: {{apiKey}}
+Content-Type: application/json
+
+{
+  "nome": "Farinha de trigo integral",
+  "quantidade": 3,
+  "unidade_medida": "xícaras"
+}
+
+### 38. [400] Atualizar com dados inválidos
+PUT {{baseUrl}}/ingredientes/{{ingredienteId}}
+X-API-Key: {{apiKey}}
+Content-Type: application/json
+
+{
+  "nome": "Sal",
+  "quantidade": 0,
+  "unidade_medida": ""
+}
+
+### 39. [404] Atualizar ingrediente inexistente
+PUT {{baseUrl}}/ingredientes/2147483647
+X-API-Key: {{apiKey}}
+Content-Type: application/json
+
+{
+  "nome": "Farinha de trigo integral",
+  "quantidade": 3,
+  "unidade_medida": "xícaras"
+}
+
+###############################################################
+# DELETE /ingredientes/{id}
+###############################################################
+
+### 40. [204] Excluir ingrediente
+DELETE {{baseUrl}}/ingredientes/{{ingredienteId}}
+X-API-Key: {{apiKey}}
+
+### 41. [404] Excluir o mesmo ingrediente novamente
+DELETE {{baseUrl}}/ingredientes/{{ingredienteId}}
+X-API-Key: {{apiKey}}
+
+### 42. [400] ID inválido
+DELETE {{baseUrl}}/ingredientes/abc
+X-API-Key: {{apiKey}}
+
+###############################################################
+# DELETE /receitas/{id} (inclui a exclusão em cascata)
+###############################################################
+
+### 43. [201] Criar ingrediente para testar a cascata
+# @name criarIngredienteCascata
+POST {{baseUrl}}/receitas/{{receitaId}}/ingredientes
+X-API-Key: {{apiKey}}
+Content-Type: application/json
+
+{
+  "nome": "Farinha de trigo",
+  "quantidade": 2.5,
+  "unidade_medida": "xícaras"
+}
+
+@ingredienteCascataId = {{criarIngredienteCascata.response.body.$.id}}
+
+### 44. [204] Excluir receita
+DELETE {{baseUrl}}/receitas/{{receitaId}}
+X-API-Key: {{apiKey}}
+
+### 45. [404] A receita não existe mais
+GET {{baseUrl}}/receitas/{{receitaId}}
+X-API-Key: {{apiKey}}
+
+### 46. [404] O ingrediente foi removido em cascata
+GET {{baseUrl}}/ingredientes/{{ingredienteCascataId}}
+X-API-Key: {{apiKey}}
+
+### 47. [404] Excluir a mesma receita novamente
+DELETE {{baseUrl}}/receitas/{{receitaId}}
+X-API-Key: {{apiKey}}
+
+### 48. [400] ID inválido
+DELETE {{baseUrl}}/receitas/-1
+X-API-Key: {{apiKey}}
+
+###############################################################
+# Rota inexistente
+###############################################################
+
+### 49. [404] Caminho que não existe
+GET {{baseUrl}}/nao-existe
+X-API-Key: {{apiKey}}
